@@ -643,6 +643,22 @@ class TestDecodePreallocQueuePriority(CustomTestCase):
                 self.assertEqual(preallocated, reqs[:admitted])
                 self.assertEqual(list(queue.queue.items()), reqs[admitted:])
 
+    def test_prealloc_starts_a_lora_scheduling_pass(self):
+        """A decode server admits adapters only through this queue; without a
+        new pass here, ranks with peers never finish an overlap load."""
+        queue = self._new_queue([self._new_decode_req("new", 1)])
+        scheduler = queue.scheduler
+        scheduler.enable_decode_hicache = False
+        scheduler.enable_lora = True
+        scheduler.enable_lora_overlap_loading = True
+        scheduler.running_batch.reqs = []
+        scheduler.waiting_queue = []
+        scheduler.can_schedule_lora_req = MagicMock(return_value=False)
+
+        queue.move_preallocated(queue.transfer_queue.queue)
+
+        scheduler.lora_overlap_loader.begin_scheduling_pass.assert_called_once_with()
+
     def test_prealloc_lora_slots_cover_inflight_microbatches_and_queues(self):
         """In-flight requests retain their adapter slots."""
         running, finished, transferring, waiting = [

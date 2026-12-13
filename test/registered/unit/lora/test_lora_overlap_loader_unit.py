@@ -87,6 +87,25 @@ class TestLoRAOverlapLoader(CustomTestCase):
         event.query.return_value = query_return
         return event
 
+    def test_peers_admit_on_the_next_pass_whatever_their_own_copy_says(self):
+        """Ranks whose copies finish at different times must admit the same
+        requests, or they run different batches and the server hangs or dies."""
+        loader = self._create_loader()
+        loader.has_peer_ranks = True
+        copy_done = self._create_mock_event(query_return=True)
+        copy_running = self._create_mock_event(query_return=False)
+        self.mock_device_module.Event.side_effect = [copy_done, copy_running]
+
+        for lora_id in ("copy_done", "copy_running"):
+            self.assertFalse(loader.try_overlap_load_lora(lora_id, set()))
+        loader.begin_scheduling_pass()
+        for lora_id in ("copy_done", "copy_running"):
+            self.assertTrue(loader.try_overlap_load_lora(lora_id, set()))
+
+        # The stream still has to wait for the copy that was not finished.
+        stream = self.mock_device_module.current_stream.return_value
+        stream.wait_event.assert_any_call(copy_running)
+
     def test_finished_loads_drain_before_capacity_validation(self):
         """A finished copy still listed as in flight must be drained before the
         capacity check: with one slot, lora_B only fits once lora_A's stale
