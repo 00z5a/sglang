@@ -2981,7 +2981,8 @@ class Scheduler(
     def init_lora_overlap_loader(self) -> None:
         if self.enable_lora_overlap_loading:
             self.lora_overlap_loader = LoRAOverlapLoader(
-                self.tp_worker.model_runner.lora_manager
+                self.tp_worker.model_runner.lora_manager,
+                has_peer_ranks=get_parallel().tp_size * get_parallel().pp_size > 1,
             )
 
     def init_grammar_manager(self) -> None:
@@ -5445,6 +5446,8 @@ class Scheduler(
                 move([resumed_req], self.prefill_launched_reqs)
 
         if self.enable_lora:
+            if self.enable_lora_overlap_loading:
+                self.lora_overlap_loader.begin_scheduling_pass()
             running_reqs = running_batch.reqs
             if get_parallel().pp_size > 1:
                 running_reqs = [*running_reqs, *self._get_all_pp_reqs()]

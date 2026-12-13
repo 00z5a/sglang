@@ -1814,6 +1814,8 @@ class DecodePreallocQueue(DecodeHiCachePreallocMixin):
             )
 
         if self.scheduler.enable_lora:
+            if self.scheduler.enable_lora_overlap_loading:
+                self.scheduler.lora_overlap_loader.begin_scheduling_pass()
             running_batches = (
                 self.scheduler.running_mbs
                 if is_pp_mode

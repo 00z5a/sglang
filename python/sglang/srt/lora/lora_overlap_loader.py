@@ -19,8 +19,9 @@ class LoRAOverlapLoadStatus(Enum):
 
 
 class LoRAOverlapLoader:
-    def __init__(self, lora_manager):
+    def __init__(self, lora_manager, has_peer_ranks: bool = False):
         self.lora_manager: LoRAManager = lora_manager
+        self.has_peer_ranks = has_peer_ranks
         self.device_module = torch.get_device_module(self.lora_manager.device)
         self.load_stream: CudaStream = self.device_module.Stream()
         self.load_stream_context: CudaStreamContext = self.device_module.stream(
@@ -29,6 +30,13 @@ class LoRAOverlapLoader:
         self.lora_to_overlap_load_event: Dict[Optional[str], CudaEvent] = (
             self.lora_manager.pending_lora_load_events
         )
+
+    def begin_scheduling_pass(self) -> None:
+        # Each rank's copy finishes at its own time, so peers must not ask the event:
+        # a load from an earlier pass is admitted now and the stream waits for it.
+        if self.has_peer_ranks:
+            for lora_id, event in list(self.lora_to_overlap_load_event.items()):
+                self._release_overlap_load(lora_id=lora_id, event=event)
 
     def try_overlap_load_lora(
         self, lora_id: Optional[str], running_loras: set[Optional[str]]
@@ -63,22 +71,27 @@ class LoRAOverlapLoader:
         if lora_id in self.lora_to_overlap_load_event:
             return LoRAOverlapLoadStatus.LOADING
 
-        # After completed events have been drained, a memory-pool entry with no
-        # pending event is safe to use on the current stream.
+        # A memory-pool entry with no pending event is safe on the current stream:
+        # its copy has finished, or the stream already waits for it.
         if lora_id in self.lora_manager.memory_pool.uid_to_buffer_id:
             return LoRAOverlapLoadStatus.LOADED
 
         return LoRAOverlapLoadStatus.NOT_LOADED
 
     def _drain_completed_overlap_loads(self) -> None:
+        if self.has_peer_ranks:
+            return
         completed_loads = [
             (lora_id, event)
             for lora_id, event in self.lora_to_overlap_load_event.items()
             if event.query()
         ]
         for lora_id, event in completed_loads:
-            self.device_module.current_stream().wait_event(event)
-            del self.lora_to_overlap_load_event[lora_id]
+            self._release_overlap_load(lora_id=lora_id, event=event)
+
+    def _release_overlap_load(self, lora_id: Optional[str], event: CudaEvent) -> None:
+        self.device_module.current_stream().wait_event(event)
+        del self.lora_to_overlap_load_event[lora_id]
 
     def _try_start_overlap_load(
         self, lora_id: Optional[str], running_loras: set[Optional[str]]
