@@ -423,14 +423,21 @@ def hoist_json_schema_defs(schema: Any) -> None:
 
 
 def _find_common_prefix(s1: str, s2: str) -> str:
-    prefix = ""
-    min_length = min(len(s1), len(s2))
-    for i in range(0, min_length):
-        if s1[i] == s2[i]:
-            prefix += s1[i]
+    # Streaming calls this once per chunk on the whole argument string, so a
+    # per-character Python loop makes a long argument quadratic. Compare slices
+    # instead: the common prefix is usually all of the shorter string, and
+    # otherwise a binary search finds it with O(n) work done in C.
+    n = min(len(s1), len(s2))
+    if s1[:n] == s2[:n]:
+        return s1[:n]
+    lo, hi = 0, n  # s1[:lo] == s2[:lo] and s1[:hi] != s2[:hi]
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if s1[lo:mid] == s2[lo:mid]:
+            lo = mid
         else:
-            break
-    return prefix
+            hi = mid
+    return s1[:lo]
 
 
 def _partial_json_loads(input_str: str, flags: Allow) -> Tuple[Any, int]:
