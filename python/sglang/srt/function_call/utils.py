@@ -471,6 +471,36 @@ def _partial_json_loads(input_str: str, flags: Allow) -> Tuple[Any, int]:
         ) from e
 
 
+class _DelimiterScan:
+    """Find delimiters in order, as ``d0(.*?)d1(.*?)d2`` would match them.
+
+    While the buffer only grows, each call resumes where the previous one stopped.
+    """
+
+    def __init__(self, *delimiters: str):
+        self.delimiters = delimiters
+        self._text = ""
+        self._found: List[int] = []
+
+    def find(self, text: str) -> Tuple[int, ...]:
+        if text.startswith(self._text):
+            # Every delimiter wholly inside the old text was already found.
+            resume = len(self._text)
+        else:
+            resume = 0
+            self._found = []
+        found = self._found
+        while len(found) < len(self.delimiters):
+            delim = self.delimiters[len(found)]
+            start = found[-1] + len(self.delimiters[len(found) - 1]) if found else 0
+            pos = text.find(delim, max(start, resume - len(delim) + 1))
+            if pos == -1:
+                break
+            found.append(pos)
+        self._text = text
+        return tuple(found)
+
+
 def _is_complete_json(input_str: str) -> bool:
     try:
         meteorjson.loads(input_str)

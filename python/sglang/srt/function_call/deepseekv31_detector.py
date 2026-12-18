@@ -11,7 +11,7 @@ from sglang.srt.function_call.core_types import (
     ToolCallItem,
     _GetInfoFunc,
 )
-from sglang.srt.function_call.utils import _is_complete_json
+from sglang.srt.function_call.utils import _DelimiterScan, _is_complete_json
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,10 @@ class DeepSeekV31Detector(BaseFormatDetector):
         )
         self._last_arguments = ""
         self.current_tool_id = -1
+        # Call begin, name separator and call end.
+        self._call_scan = _DelimiterScan(
+            "<｜tool▁call▁begin｜>", "<｜tool▁sep｜>", "<｜tool▁call▁end｜>"
+        )
 
     def has_tool_call(self, text: str) -> bool:
         """Check if the text contains a deepseek format tool call."""
@@ -110,16 +114,14 @@ class DeepSeekV31Detector(BaseFormatDetector):
 
         calls: list[ToolCallItem] = []
         try:
-            # Non-greedy, so a buffer holding several calls matches the first one.
-            partial_match = re.search(
-                pattern=r"<｜tool▁call▁begin｜>(.*?)<｜tool▁sep｜>(.*?)(<｜tool▁call▁end｜>|$)",
-                string=current_text,
-                flags=re.DOTALL,
-            )
-            if partial_match:
-                func_name = partial_match.group(1).strip()
-                func_args_raw = partial_match.group(2).strip()
-                is_tool_end = partial_match.group(3)
+            # The first call in the buffer, with its arguments so far.
+            found = self._call_scan.find(current_text)
+            if len(found) >= 2:
+                begin, sep, call_end = self._call_scan.delimiters
+                is_tool_end = len(found) == 3
+                args_end = found[2] if is_tool_end else len(current_text)
+                func_name = current_text[found[0] + len(begin) : found[1]].strip()
+                func_args_raw = current_text[found[1] + len(sep) : args_end].strip()
 
                 # Initialize state if this is the first tool call
                 if self.current_tool_id == -1:
@@ -180,7 +182,7 @@ class DeepSeekV31Detector(BaseFormatDetector):
                         # Find the end of the current tool call and remove only that part from buffer
                         if is_tool_end:
                             # Remove the completed tool call from buffer, keep any remaining content
-                            self._buffer = current_text[partial_match.end(3) :]
+                            self._buffer = current_text[found[2] + len(call_end) :]
                         else:
                             self._buffer = ""
 

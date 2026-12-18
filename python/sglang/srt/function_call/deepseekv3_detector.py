@@ -11,7 +11,7 @@ from sglang.srt.function_call.core_types import (
     ToolCallItem,
     _GetInfoFunc,
 )
-from sglang.srt.function_call.utils import _is_complete_json
+from sglang.srt.function_call.utils import _DelimiterScan, _is_complete_json
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,10 @@ class DeepSeekV3Detector(BaseFormatDetector):
         self.func_detail_regex = r"<｜tool▁call▁begin｜>(.*)<｜tool▁sep｜>(.*)\n```json\n(.*)\n```<｜tool▁call▁end｜>"
         self._last_arguments = ""
         self.current_tool_id = -1
+        # Call begin, name separator, argument fence open and close.
+        self._call_scan = _DelimiterScan(
+            "<｜tool▁call▁begin｜>", "<｜tool▁sep｜>", "\n```json\n", "\n```"
+        )
 
     def has_tool_call(self, text: str) -> bool:
         """Check if the text contains a deepseek format tool call."""
@@ -108,15 +112,14 @@ class DeepSeekV3Detector(BaseFormatDetector):
 
         calls: list[ToolCallItem] = []
         try:
-            # Non-greedy, so a buffer holding several calls matches the first one.
-            partial_match = re.search(
-                pattern=r"<｜tool▁call▁begin｜>(.*?)<｜tool▁sep｜>(.*?)\n```json\n(.*?)\n```.*",
-                string=current_text,
-                flags=re.DOTALL,
-            )
-            if partial_match:
-                func_name = partial_match.group(2).strip()
-                func_args_raw = partial_match.group(3).strip()
+            # The first call in the buffer, once its closing fence has arrived.
+            found = self._call_scan.find(current_text)
+            if len(found) == 4:
+                _, sep, args_open, _ = self._call_scan.delimiters
+                func_name = current_text[found[1] + len(sep) : found[2]].strip()
+                func_args_raw = current_text[
+                    found[2] + len(args_open) : found[3]
+                ].strip()
 
                 # Initialize state if this is the first tool call
                 if self.current_tool_id == -1:
